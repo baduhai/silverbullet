@@ -3,6 +3,10 @@ import { clientStore, editor } from "@silverbulletmd/silverbullet/syscalls";
 export async function toggleVimMode() {
   let vimMode = await clientStore.get("vimMode");
   vimMode = !vimMode;
+  if (vimMode) {
+    await editor.setUiOption("helixMode", false);
+    await clientStore.set("helixMode", false);
+  }
   await editor.setUiOption("vimMode", vimMode);
   await clientStore.set("vimMode", vimMode);
 }

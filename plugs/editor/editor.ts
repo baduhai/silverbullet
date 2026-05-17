@@ -26,7 +26,11 @@ export async function setEditorMode() {
     void editor.reloadUI();
   }
 
-  if (await clientStore.get("vimMode")) {
+  const helixMode = await clientStore.get("helixMode");
+  if (helixMode) {
+    await editor.setUiOption("vimMode", false);
+    await editor.setUiOption("helixMode", true);
+  } else if (await clientStore.get("vimMode")) {
     await editor.setUiOption("vimMode", true);
   }
   // Only set the darkmode value if it was deliberatly set in the clientstore,
@@ -159,4 +163,3 @@ export async function reloadSystem() {
   await codeWidget.refreshAll();
   await editor.flashNotification("System and widgets reloaded!");
 }
-

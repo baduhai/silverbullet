@@ -52,7 +52,9 @@ export class MainUI {
         } else if (
           target.className === "cm-textfield" ||
           target.closest(".cm-content") ||
-          target.closest(".cm-vim-panel")
+          target.closest(".cm-vim-panel") ||
+          target.closest(".cm-hx-command-panel") ||
+          target.closest(".cm-hx-command-input")
         ) {
           // In some cm element, let's back out
           return;
@@ -212,7 +214,7 @@ export class MainUI {
     useEffect(() => {
       void this.client.rebuildEditorState();
       void this.client.dispatchAppEvent("editor:modeswitch");
-    }, [viewState.uiOptions.vimMode]);
+    }, [viewState.uiOptions.vimMode, viewState.uiOptions.helixMode]);
 
     useEffect(() => {
       const updateTheme = () => {

@@ -115,6 +115,7 @@ export class Client {
   editorView!: EditorView;
   commandKeyHandlerCompartment?: Compartment;
   vimCompartment?: Compartment;
+  helixCompartment?: Compartment;
   indentUnitCompartment?: Compartment;
   undoHistoryCompartment?: Compartment;
   markdownLanguageCompartment?: Compartment;

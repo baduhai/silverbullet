@@ -242,6 +242,12 @@ functions:
       requireEditor: page
     events:
       - editor:modeswitch
+  toggleHelixMode:
+    path: "./helix.ts:toggleHelixMode"
+    command:
+      name: "Editor: Toggle Helix Mode"
+      requireEditor: page
+      menu: { location: view, group: "1_toggle", order: 4, label: "Toggle Helix Mode" }
 
   # Random stuff
   statsCommand:
@@ -369,4 +375,3 @@ functions:
       name: "Document: Delete"
       requireMode: rw
       requireEditor: notpage
-

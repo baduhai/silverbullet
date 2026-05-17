@@ -38,6 +38,7 @@ import {
 } from "@codemirror/lang-markdown";
 import { customEnterCommand } from "./markdown_enter.ts";
 import type { Client } from "../client.ts";
+import { loadHelix } from "../helix_loader.ts";
 import { loadVim } from "../vim_loader.ts";
 import { inlineContentPlugin } from "./inline_content.ts";
 import { cleanModePlugins } from "./clean.ts";
@@ -71,6 +72,7 @@ export function createEditorState(
   // later once more commands are loaded
   client.commandKeyHandlerCompartment = new Compartment();
   client.vimCompartment = new Compartment();
+  client.helixCompartment = new Compartment();
   const commandKeyBindings = client.commandKeyHandlerCompartment.of(
     createCommandKeyBindings(client),
   );
@@ -90,11 +92,16 @@ export function createEditorState(
     buildMarkdownLanguageExtension(client),
   );
 
-  const vimMode = client.ui.viewState.uiOptions.vimMode;
+  const helixMode = client.ui.viewState.uiOptions.helixMode;
+  const vimMode = client.ui.viewState.uiOptions.vimMode && !helixMode;
 
   // If vim mode is requested, load it async and reconfigure the compartment
   if (vimMode) {
     void enableVimMode(client);
+  }
+
+  if (helixMode) {
+    void enableHelixMode(client, pageName);
   }
 
   const readOnlyExtensions: Extension[] =
@@ -123,6 +130,7 @@ export function createEditorState(
 
       // Vim mode compartment — starts empty, loaded async if needed
       client.vimCompartment.of([]),
+      client.helixCompartment.of([]),
       readOnlyExtensions,
 
       // The uber markdown mode (in a compartment so it can be reconfigured on reload)
@@ -357,7 +365,9 @@ export function createCommandKeyBindings(
   options: { miniEditor?: boolean } = {},
 ): Extension {
   const commandKeyBindings: KeyBinding[] = [];
-  const vimMode = client.ui.viewState.uiOptions.vimMode;
+  const helixMode = client.ui.viewState.uiOptions.helixMode;
+  const vimMode = client.ui.viewState.uiOptions.vimMode && !helixMode;
+  const modalMode = vimMode || helixMode;
 
   // Then add bindings for plug commands
   for (const def of client.clientSystem.commandHook
@@ -366,7 +376,7 @@ export function createCommandKeyBindings(
     const currentEditor = client.contentManager.documentEditor?.name;
     const requiredEditor = def.requireEditor;
 
-    if (def.disableInVim && vimMode) {
+    if (def.disableInVim && modalMode) {
       continue;
     }
 
@@ -429,10 +439,12 @@ export function createRegularKeyBindings(client: Client): Extension {
   if (client.contentManager.isDocumentEditor()) {
     return keymap.of([]);
   } else {
+    const vimMode = client.ui.viewState.uiOptions.vimMode &&
+      !client.ui.viewState.uiOptions.helixMode;
     return keymap.of([
       ...createSmartQuoteKeyBindings(client),
       ...closeBracketsKeymap,
-      ...(client.ui.viewState.uiOptions.vimMode
+      ...(vimMode
         ? [
             // Workaround for https://github.com/replit/codemirror-vim/issues/182;
             // without this, Enter does nothing for ordinary paragraphs in insert
@@ -458,6 +470,240 @@ async function enableVimMode(client: Client) {
       ]),
     });
   }
+}
+
+async function enableHelixMode(client: Client, pageName: string) {
+  const { commands, externalCommands, helix, pathRegister } = await loadHelix();
+  if (client.editorView && client.helixCompartment) {
+    client.editorView.dispatch({
+      effects: client.helixCompartment.reconfigure([
+        pathRegister.of(pageName),
+        externalCommands.of({
+          file_picker() {
+            client.startPageNavigate("all");
+          },
+          buffer_picker() {
+            client.startPageNavigate("all");
+          },
+          global_search() {
+            return {
+              message: "Global Helix search is not integrated yet",
+              error: true,
+            };
+          },
+        }),
+        commands.of([
+          {
+            name: "write",
+            aliases: ["w"],
+            help: "Save the current page",
+            handler() {
+              void client.save(true);
+              return { message: "Saved" };
+            },
+          },
+          {
+            name: "command-palette",
+            aliases: ["cp"],
+            help: "Open the SilverBullet command palette",
+            handler() {
+              void client.startCommandPalette();
+            },
+          },
+        ]),
+        helixKeyHints(),
+        helix({ drawSelection: false }),
+        EditorState.allowMultipleSelections.of(true),
+      ]),
+    });
+  }
+}
+
+type HelixKeyHint = {
+  title: string;
+  keys: [string, string][];
+};
+
+const helixKeyHintData: Record<string, HelixKeyHint> = {
+  Space: {
+    title: "Space",
+    keys: [
+      ["f", "file picker"],
+      ["b", "buffer picker"],
+      ["/", "global search"],
+      ["c", "toggle comment"],
+      ["y", "yank to clipboard"],
+      ["p", "paste after from clipboard"],
+      ["P", "paste before from clipboard"],
+      ["R", "replace with clipboard"],
+    ],
+  },
+  g: {
+    title: "Goto",
+    keys: [
+      ["g", "document start"],
+      ["e", "document end"],
+      ["h", "line start"],
+      ["l", "line end"],
+      ["s", "first non-blank"],
+      ["j", "line down"],
+      ["k", "line up"],
+      ["n", "next buffer"],
+      ["p", "previous buffer"],
+    ],
+  },
+  m: {
+    title: "Match",
+    keys: [
+      ["m", "matching bracket"],
+      ["s", "surround selection"],
+      ["a", "around delimiter"],
+      ["i", "inside delimiter"],
+    ],
+  },
+  "[": {
+    title: "Previous",
+    keys: [["Space", "insert line above"]],
+  },
+  "]": {
+    title: "Next",
+    keys: [["Space", "insert line below"]],
+  },
+  '"': {
+    title: "Register",
+    keys: [["<char>", "select register"]],
+  },
+};
+
+function helixKeyHints(): Extension {
+  const keyHintPlugin = ViewPlugin.define(
+    (view) => {
+      const dom = document.createElement("div");
+      dom.className = "sb-helix-key-hints";
+      dom.hidden = true;
+      view.dom.append(dom);
+
+      let hideTimeout: ReturnType<typeof setTimeout> | undefined;
+
+      const hide = () => {
+        dom.hidden = true;
+        if (hideTimeout) {
+          clearTimeout(hideTimeout);
+          hideTimeout = undefined;
+        }
+      };
+
+      const show = (hint: HelixKeyHint) => {
+        if (hideTimeout) {
+          clearTimeout(hideTimeout);
+          hideTimeout = undefined;
+        }
+        dom.replaceChildren(renderHelixKeyHint(hint));
+        dom.hidden = false;
+      };
+
+      const keydown = (event: KeyboardEvent) => {
+        if (event.altKey || event.ctrlKey || event.metaKey) {
+          hide();
+          return;
+        }
+
+        const key = normalizeHelixHintKey(event);
+        const hint = helixKeyHintData[key];
+        if (hint) {
+          setTimeout(() => show(hint));
+        } else if (key === "Escape" || key === "Enter") {
+          hide();
+        } else if (!dom.hidden) {
+          hideTimeout = setTimeout(hide, 250);
+        }
+      };
+
+      view.contentDOM.addEventListener("keydown", keydown, true);
+      view.contentDOM.addEventListener("blur", hide, true);
+
+      return {
+        hide,
+        destroy() {
+          hide();
+          view.contentDOM.removeEventListener("keydown", keydown, true);
+          view.contentDOM.removeEventListener("blur", hide, true);
+          dom.remove();
+        },
+      };
+    },
+  );
+
+  return [
+    keyHintPlugin,
+    EditorView.baseTheme({
+      "& .sb-helix-key-hints": {
+        position: "absolute",
+        left: "0.5em",
+        bottom: "2.2em",
+        zIndex: "20",
+        maxWidth: "min(44em, calc(100% - 1em))",
+        padding: "0.45em 0.6em",
+        border: "1px solid #777",
+        borderRadius: "4px",
+        background: "var(--root-background-color)",
+        color: "var(--root-color)",
+        boxShadow: "0 2px 10px rgb(0 0 0 / 20%)",
+        fontFamily: "monospace",
+        fontSize: "0.9em",
+      },
+      "& .sb-helix-key-hints-title": {
+        marginBottom: "0.35em",
+        fontWeight: "bold",
+      },
+      "& .sb-helix-key-hints-grid": {
+        display: "grid",
+        gridTemplateColumns: "repeat(auto-fit, minmax(10em, 1fr))",
+        gap: "0.25em 0.9em",
+      },
+      "& .sb-helix-key-hints-key": {
+        display: "inline-block",
+        minWidth: "3.5em",
+        marginRight: "0.5em",
+        color: "var(--editor-panels-bottom-color)",
+      },
+    }),
+  ];
+}
+
+function normalizeHelixHintKey(event: KeyboardEvent): string {
+  if (event.key === " ") {
+    return "Space";
+  }
+  return event.key;
+}
+
+function renderHelixKeyHint(hint: HelixKeyHint): HTMLElement {
+  const wrapper = document.createElement("div");
+
+  const title = document.createElement("div");
+  title.className = "sb-helix-key-hints-title";
+  title.textContent = hint.title;
+  wrapper.append(title);
+
+  const grid = document.createElement("div");
+  grid.className = "sb-helix-key-hints-grid";
+  for (const [key, description] of hint.keys) {
+    const entry = document.createElement("div");
+
+    const keyEl = document.createElement("span");
+    keyEl.className = "sb-helix-key-hints-key";
+    keyEl.textContent = key;
+
+    const descriptionEl = document.createElement("span");
+    descriptionEl.textContent = description;
+
+    entry.append(keyEl, descriptionEl);
+    grid.append(entry);
+  }
+  wrapper.append(grid);
+
+  return wrapper;
 }
 
 /**

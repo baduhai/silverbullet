@@ -46,6 +46,7 @@ export type AppViewState = {
 
   uiOptions: {
     vimMode: boolean;
+    helixMode: boolean;
     darkMode?: boolean;
     markdownSyntaxRendering: boolean;
     forcedROMode: boolean;
@@ -84,6 +85,7 @@ export const initialViewState: AppViewState = {
   isOnline: true,
   uiOptions: {
     vimMode: false,
+    helixMode: false,
     darkMode: undefined,
     markdownSyntaxRendering: false,
     forcedROMode: false,
